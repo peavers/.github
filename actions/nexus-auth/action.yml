@@ -39,7 +39,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: peavers/.github/actions/vault-address@main
+    - uses: peavers/.github/actions/vault-address@v1
       id: vault
       with:
         vault-url: ${{ inputs.vault-url }}

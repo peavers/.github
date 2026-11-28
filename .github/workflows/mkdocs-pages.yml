@@ -9,7 +9,7 @@ name: MkDocs Pages (reusable)
 #   concurrency: { group: pages, cancel-in-progress: false }
 #   jobs:
 #     docs:
-#       uses: peavers/.github/.github/workflows/mkdocs-pages.yml@main
+#       uses: peavers/.github/.github/workflows/mkdocs-pages.yml@v1
 
 on:
   workflow_call:

@@ -91,7 +91,7 @@ runs:
     # Resolved ONCE here and passed down. The small actions each probe if they
     # are given nothing, and off-cluster that probe is a 5s timeout - three of
     # them would be 15s of dead time per job.
-    - uses: peavers/.github/actions/vault-address@main
+    - uses: peavers/.github/actions/vault-address@v1
       id: vault
       with:
         vault-url: ${{ inputs.vault-url }}
@@ -137,7 +137,7 @@ runs:
         echo "NEXUS_PASSWORD=" >> "$GITHUB_ENV"
         echo "dropped mounted maven/npm credentials"
 
-    - uses: peavers/.github/actions/nexus-auth@main
+    - uses: peavers/.github/actions/nexus-auth@v1
       if: inputs.maven == 'true' || inputs.cargo == 'true' || inputs.npm == 'true'
       with:
         maven: ${{ inputs.maven }}
