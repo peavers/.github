@@ -93,7 +93,7 @@ jobs:
     steps:
       - name: Mint GitHub App token (Vault OIDC)
         id: ghtoken
-        uses: peavers/.github/actions/gh-app-token@main
+        uses: peavers/.github/actions/gh-app-token@v1
         with:
           owner: ${{ inputs.public-owner }}
 
@@ -161,7 +161,7 @@ jobs:
       # No-ops when the Azure credentials are absent (ships unsigned).
       - name: Authenticode sign the Windows installer
         id: authenticode
-        uses: peavers/.github/actions/azure-authenticode-sign@main
+        uses: peavers/.github/actions/azure-authenticode-sign@v1
         with:
           files: ${{ inputs.windows-installer-glob }}
           account: peavers-parses

@@ -7,7 +7,7 @@ name: Static Site Deploy (reusable)
 # Example caller:
 #   jobs:
 #     deploy:
-#       uses: peavers/.github/.github/workflows/static-site-deploy.yml@main
+#       uses: peavers/.github/.github/workflows/static-site-deploy.yml@v1
 #       with:
 #         bucket: peavers-io-landing
 #         distribution-id-param: /peavers/landing/distribution-id
@@ -111,7 +111,7 @@ jobs:
         run: ${{ inputs.build-command }}
 
       - name: Deploy to S3 + CloudFront
-        uses: peavers/.github/actions/deploy-s3-cloudfront@main
+        uses: peavers/.github/actions/deploy-s3-cloudfront@v1
         with:
           bucket: ${{ inputs.bucket }}
           distribution-id-param: ${{ inputs.distribution-id-param }}

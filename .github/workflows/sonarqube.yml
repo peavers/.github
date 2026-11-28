@@ -9,7 +9,7 @@ name: SonarQube (reusable)
 #   permissions: { id-token: write, contents: read }
 #   jobs:
 #     sonar:
-#       uses: peavers/.github/.github/workflows/sonarqube.yml@main
+#       uses: peavers/.github/.github/workflows/sonarqube.yml@v1
 #       with:
 #         gradle-directory: resonance-server
 #         node-enabled: true
