@@ -66,7 +66,7 @@ on:
         type: boolean
         default: false
       smoke-url:
-        description: A URL to request after the deploy.
+        description: A URL to request after the deploy, for up to two minutes until it answers smoke-status.
         type: string
         default: ""
       smoke-status:
@@ -224,7 +224,14 @@ jobs:
         env:
           URL: ${{ inputs.smoke-url }}
           WANT: ${{ inputs.smoke-status }}
+        # A new version can take a few seconds to reach every location, so a
+        # first answer from the old one is not a failure. Two minutes is.
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL")
-          echo "$URL answered $code (want $WANT)"
-          [ "$code" = "$WANT" ]
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL" || true)
+            if [ "$code" = "$WANT" ]; then echo "$URL answered $code"; exit 0; fi
+            echo "$URL answered $code, want $WANT; waiting"
+            sleep 10
+          done
+          echo "::error::$URL never answered $WANT"
+          exit 1
