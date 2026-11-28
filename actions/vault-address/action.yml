@@ -1,7 +1,7 @@
 name: Vault address
 description: >-
   Work out where Vault is from this runner, and whether its certificate can be
-  verified. The smallest shared piece: valhalla-auth, nexus-auth, harbor-login
+  verified. The smallest shared piece: valhalla-auth, nexus-auth
   and gh-app-token all need it and all used to carry their own copy.
 
 inputs:

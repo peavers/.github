@@ -9,15 +9,13 @@ inputs:
   image:
     description: >-
       Image reference WITHOUT a tag, e.g. `peavers/parses-engine`. Do not put a
-      registry host here - pass `registry` instead, from harbor-login's output,
-      so the same call works on either kind of runner.
+      registry host here - set `ecr: true`, or pass `registry`.
     required: true
   registry:
     description: >-
-      Harbor host, from harbor-login's `registry` output. Optional now that ECR
-      exists: leave it unset and `ecr: true` and the build goes to ECR alone,
-      which is the end state. Set both only while a repo is mid-migration and
-      wants the two registries kept in step.
+      Another registry host to push to as well as (or instead of) ECR. Leave it
+      unset with `ecr: true` and the build goes to ECR alone, the normal case
+      since Harbor was retired. New repos use the image.yml workflow instead.
     required: false
     default: ""
   tags:
@@ -93,7 +91,7 @@ runs:
       run: |
         set -euo pipefail
         if [ -z "${REGISTRY}" ] && [ -z "${ECR_REGISTRY:-}" ]; then
-          echo "::error::nowhere to push. Set ecr: true, or pass harbor-login's registry output."
+          echo "::error::nowhere to push. Set ecr: true, or pass a registry."
           exit 1
         fi
         # ECR alone is the normal case now. Everything below builds the Harbor

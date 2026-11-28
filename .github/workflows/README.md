@@ -52,10 +52,7 @@ commit SHAs: build with `tag: ${{ github.sha }}`, then `dispatch.yml` with
 `repository: parses-gg/parses-infra`, `event-type: image-published` and a
 payload naming the component and tag.
 
-Repo-specific checks stay as their own job beside `ci`. Older workflows below
-(`gradle-jib-publish`, `dockerfile-buildx-publish`, `k8s-deploy`) predate this
-and are on their way out: `k8s-deploy` needs the in-cluster runners, which no
-longer exist.
+Repo-specific checks stay as their own job beside `ci`.
 
 ## Everything else
 
