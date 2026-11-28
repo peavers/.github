@@ -58,4 +58,4 @@ Repo-specific checks stay as their own job beside `ci`.
 ## Everything else
 
 . Reference as:
-#   uses: peavers/.github/.github/workflows/<file>@main
+#   uses: peavers/.github/.github/workflows/<file>@v1
