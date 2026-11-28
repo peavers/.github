@@ -198,6 +198,11 @@ jobs:
           NAMES: ${{ steps.paths.outputs.names }}
         run: |
           args=(); [ -n "$WRANGLER_ENV" ] && args=(--env "$WRANGLER_ENV")
+          # An empty value would replace a working secret with nothing. Fail
+          # instead: the Worker is already deployed and keeps the secret it has.
+          for name in $NAMES; do
+            [ -n "${!name}" ] || { echo "::error::$name came back empty from Vault; leaving the Worker's secret as it is."; exit 1; }
+          done
           for name in $NAMES; do
             printf '%s' "${!name}" | npx wrangler secret put "$name" "${args[@]}"
           done
