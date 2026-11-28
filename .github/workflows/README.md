@@ -11,8 +11,9 @@ passed in a canary repo, and a breaking change becomes `@v2`.
 | `rust.yml` | `cargo fmt --check`, `clippy -D warnings`, `test`; optional Postgres service, Nexus cargo registry |
 | `node.yml` | `npm install`, then `npm run <script>` for each of `scripts` (default `lint test build`) |
 | `gradle.yml` | `./gradlew build` with Java 25; optional Postgres service, Nexus maven |
-| `image.yml` | Build a Dockerfile or Jib image and push it to ECR, tagged with the semver or 7-char SHA |
+| `image.yml` | Build a Dockerfile or Jib image and push it to ECR, tagged with the semver or 7-char SHA (or `tag`) |
 | `deploy.yml` | Record new image tags in the deploy repo's manifests and commit; Argo CD applies the commit |
+| `dispatch.yml` | Send a `repository_dispatch` to another repo as the valhalla-ci App, e.g. parses-infra's `image-published` |
 
 Nothing here holds cluster credentials: a deploy is a commit to
 `peavers-code/kubernetes-cluster` (or another deploy repo), Argo CD applies it
@@ -45,6 +46,11 @@ jobs:
       path: kubernetes/addonsentry-admin
       images: peavers/addonsentry-admin=${{ needs.image.outputs.version }}
 ```
+
+parses.gg services deploy through parses-infra instead, which records full
+commit SHAs: build with `tag: ${{ github.sha }}`, then `dispatch.yml` with
+`repository: parses-gg/parses-infra`, `event-type: image-published` and a
+payload naming the component and tag.
 
 Repo-specific checks stay as their own job beside `ci`. Older workflows below
 (`gradle-jib-publish`, `dockerfile-buildx-publish`, `k8s-deploy`) predate this

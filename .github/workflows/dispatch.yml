@@ -1,0 +1,66 @@
+# Send a repository_dispatch event to another repository, as the valhalla-ci
+# App. The default GITHUB_TOKEN cannot start a workflow in another repository,
+# which is the whole point of a dispatch.
+#
+#   permissions:
+#     contents: read
+#     id-token: write        # Vault OIDC, for the App token
+#   jobs:
+#     rollout:
+#       needs: image
+#       uses: peavers/.github/.github/workflows/dispatch.yml@v1
+#       with:
+#         repository: parses-gg/parses-infra
+#         event-type: image-published
+#         payload: '{"component": "mcp", "tag": "${{ github.sha }}"}'
+#
+# The payload is sent as given, so its types are the caller's: a SHA that
+# happens to be all digits stays a string, which gh api -F would not promise.
+name: Dispatch
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: owner/name of the repository to notify.
+        type: string
+        required: true
+      event-type:
+        type: string
+        required: true
+      payload:
+        description: The client_payload, as a JSON object.
+        type: string
+        default: "{}"
+      runner:
+        description: Runner label. Default is the repo's RUNNER_LABEL, else Blacksmith.
+        type: string
+        default: ""
+
+jobs:
+  dispatch:
+    name: Dispatch
+    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'blacksmith-4vcpu-ubuntu-2404' }}
+    steps:
+      - name: Owner
+        id: owner
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+        run: echo "owner=${REPOSITORY%%/*}" >> "$GITHUB_OUTPUT"
+
+      - uses: peavers/.github/actions/gh-app-token@v1
+        id: token
+        with:
+          owner: ${{ steps.owner.outputs.owner }}
+
+      - name: Send
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          EVENT: ${{ inputs.event-type }}
+          PAYLOAD: ${{ inputs.payload }}
+        run: |
+          body="$(jq -cn --arg e "$EVENT" --argjson p "$PAYLOAD" '{event_type: $e, client_payload: $p}')" \
+            || { echo "::error::payload is not a JSON object: $PAYLOAD"; exit 1; }
+          gh api "repos/$REPOSITORY/dispatches" --input - <<< "$body"
+          echo "Sent \`$EVENT\` to $REPOSITORY: \`$PAYLOAD\`" >> "$GITHUB_STEP_SUMMARY"
