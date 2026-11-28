@@ -7,16 +7,17 @@ orgs (this repo is public, so cross-org references need no extra config).
 ## Layout
 
 ```
-actions/                 composite actions  ->  uses: peavers/.github/actions/<name>@main
+actions/                 composite actions  ->  uses: peavers/.github/actions/<name>@v1
   gh-app-token/          mint a GitHub App token via Vault OIDC (PAT replacement)
-  valhalla-auth/         fetch Harbor / Nexus credentials from Vault at run time
+  valhalla-auth/         fetch Nexus credentials from Vault at run time
   compute-version/       derive an immutable image tag (semver / 7-char SHA)
   merge-when-green/      wait for a bot PR's checks to pass, then merge it
 .github/
-  workflows/             reusable workflows ->  uses: peavers/.github/.github/workflows/<file>@main
-    gradle-jib-publish        build a Spring Boot service with Jib -> Harbor
-    dockerfile-buildx-publish build a Dockerfile image with Buildx -> Harbor
-    k8s-deploy                kubectl set image + rollout for N deployments
+  workflows/             reusable workflows ->  uses: peavers/.github/.github/workflows/<file>@v1
+    rust / node / gradle      the checks every repo in that language runs (the golden path)
+    image                     build a Dockerfile or Jib image -> ECR
+    deploy                    record image tags in the deploy repo; Argo CD applies the commit
+    dispatch                  repository_dispatch to another repo as the valhalla-ci App
     sonarqube                 Gradle + optional Node coverage -> SonarQube scan
     mkdocs-pages              build MkDocs -> deploy to GitHub Pages
     cdk-deploy                deploy an AWS CDK app (+ optional Cloudflare DNS)
@@ -24,8 +25,9 @@ actions/                 composite actions  ->  uses: peavers/.github/actions/<n
 workflow-templates/      org "New workflow" gallery (peavers org repos)
 ```
 
-> Pin to a tag/SHA (`@v1`) rather than `@main` for anything you don't want moving
-> under you. `@main` is fine while this library is young.
+> Pin to `@v1`. It moves only after a change has passed in a canary repo, and a
+> breaking change becomes `@v2`. See `.github/workflows/README.md` for the golden
+> path: a whole service, CI and deploy, in about thirty lines.
 
 ## Actions
 
@@ -90,9 +92,8 @@ permissions:
   contents: read
 
 steps:
-  - uses: peavers/.github/actions/valhalla-auth@main
+  - uses: peavers/.github/actions/valhalla-auth@v1
     with:
-      harbor: true         # docker login, wherever Harbor is reachable from
       cargo: true          # CARGO_REGISTRIES_VALHALLA_TOKEN
       maven: true          # ~/.m2/settings.xml + NEXUS_USERNAME/PASSWORD
       npm: true            # ~/.npmrc for the @parses scope
@@ -119,30 +120,17 @@ Outputs `version` (the semver from a `v*` tag with the leading `v` stripped,
 otherwise the 7-char commit SHA) and `tags` (`latest,<version>`). Used by the
 build workflows below so every push gets a unique, reproducible tag.
 
-## Reusable workflows — JVM services (Harbor + K8s)
+## Reusable workflows
 
-The Gradle/Spring Boot service pipeline. The **build** jobs reach Harbor, Nexus
-and SonarQube through `valhalla-auth`, which resolves Vault at run time and opens
-the CI tunnel when it is not in the cluster — so they run anywhere and default to
-`ubuntu-latest`. Set `RUNNER_LABEL` on the calling repo to move them to
-Blacksmith without a commit, or pass `runner:` to name a pool.
+The golden path (`rust`, `node`, `gradle`, `image`, `deploy`, `dispatch`) is
+documented in [`.github/workflows/README.md`](.github/workflows/README.md). The
+Harbor-era `gradle-jib-publish`, `dockerfile-buildx-publish` and `k8s-deploy`
+were retired with the in-cluster runners. `image.yml` builds both ways, and a
+deploy is a commit that Argo CD applies.
 
-**`k8s-deploy.yml` is the exception**: it runs `kubectl` against the cluster, so
-it needs an in-cluster pool and its `runner` input is required. Self-hosted
-runners are org-scoped, so pass your own org's (`peavers-code-runners`,
-`parses-gg-runners`). It deliberately ignores `RUNNER_LABEL`, so the variable
-that moves a repo's builds off the cluster leaves its deploy behind.
+The calling workflow must grant `permissions: { id-token: write, contents: read }`
+for the Vault and AWS OIDC exchanges.
 
-The calling job must set `permissions: { id-token: write, contents: read }` for
-the Vault OIDC exchange.
-
-- `gradle-jib-publish.yml` — `./gradlew jib` -> Harbor. Inputs: `working-directory`,
-  `image`, `java-version` (25), `runner`, `registry`. Outputs `version`/`tags`.
-- `dockerfile-buildx-publish.yml` — Buildx build -> Harbor. Inputs: `context`,
-  `image`, `platforms`, `file`, `runner`, `registry`. Outputs `version`/`tags`.
-- `k8s-deploy.yml` — `kubectl set image` + `rollout status`. Inputs: `namespace`,
-  `version`, `targets` (JSON array of `{deployment, container, image, timeout}`),
-  `runner`.
 - `sonarqube.yml` — Gradle build/test + JaCoCo (postgres + redis service
   containers) and an optional Node build, then a Sonar scan + quality gate.
   Inputs: `gradle-directory`, `node-enabled`, `node-directory`, `java-version`,
@@ -151,12 +139,12 @@ the Vault OIDC exchange.
   no Vault). Caller keeps `pages: write` / `id-token: write` and
   `concurrency: { group: pages }`.
 
-**Vault prerequisites** (KV under `kv/data/cluster/_shared/`): `harbor`
-(`username`, `password`) and `sonarqube` (`token`, `host_url`).
+**Vault prerequisites** (KV under `kv/data/cluster/_shared/`): `sonarqube`
+(`token`, `host_url`).
 
 ## Moving a repo's jobs off the cluster
 
-Every reusable workflow here except `k8s-deploy` resolves its runner as:
+The older reusable workflows here resolve their runner as:
 
 ```yaml
 runs-on: ${{ vars.RUNNER_LABEL || inputs.runner }}
@@ -177,7 +165,7 @@ one repo can be moved, watched for a week, and reverted without a PR.
 **Before setting it, check the repo reaches nothing in-cluster.** Vault
 (`vault.vault.svc.cluster.local`) has no route from outside, so anything using
 `valhalla-auth`, `gh-app-token` or its own `vault-action` still has to run
-in-cluster. `k8s-deploy` is deliberately excluded - it runs `kubectl`.
+in-cluster.
 
 A caller with a mix - one job portable, one not - pins the literal in its own
 workflow for the job that must stay, rather than setting the variable.
