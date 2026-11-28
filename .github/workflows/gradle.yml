@@ -33,6 +33,10 @@ on:
       postgres:
         type: boolean
         default: false
+      postgres-image:
+        description: The Postgres service image, when postgres is true.
+        type: string
+        default: postgres:16-alpine
       nexus:
         description: Authenticate to the valhalla Nexus maven repositories.
         type: boolean
@@ -53,7 +57,7 @@ jobs:
     services:
       postgres:
         # An empty image skips the service.
-        image: ${{ inputs.postgres && 'postgres:16-alpine' || '' }}
+        image: ${{ inputs.postgres && inputs.postgres-image || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:

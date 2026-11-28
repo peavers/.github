@@ -26,6 +26,10 @@ on:
           (postgres://postgres:postgres@localhost:5432/postgres).
         type: boolean
         default: false
+      postgres-image:
+        description: The Postgres service image, when postgres is true.
+        type: string
+        default: postgres:16-alpine
       sqlx-offline:
         description: Build sqlx queries from the checked-in .sqlx data, not a live database.
         type: boolean
@@ -56,7 +60,7 @@ jobs:
     services:
       postgres:
         # An empty image skips the service.
-        image: ${{ inputs.postgres && 'postgres:16-alpine' || '' }}
+        image: ${{ inputs.postgres && inputs.postgres-image || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
