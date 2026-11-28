@@ -36,6 +36,12 @@ on:
       npm-scope:
         type: string
         default: "@parses"
+      install:
+        description: >-
+          The install command. `npm ci --no-audit --no-fund` for a repo whose
+          lockfile is kept in step, so CI fails when it is not.
+        type: string
+        default: "npm install --no-audit --no-fund"
       extra:
         description: A shell command run after the scripts, in working-directory.
         type: string
@@ -77,10 +83,10 @@ jobs:
           npm: "true"
           npm-scope: ${{ inputs.npm-scope }}
 
-      # install, not ci: some lockfiles here lag their package.json, and CI
-      # has always installed this way.
+      # install, not ci, by default: some lockfiles here lag their
+      # package.json, and CI has always installed those that way.
       - name: Install
-        run: npm install --no-audit --no-fund
+        run: ${{ inputs.install }}
 
       - name: Scripts
         env:
