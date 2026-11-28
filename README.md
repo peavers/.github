@@ -55,7 +55,7 @@ jobs:
       id-token: write        # request the OIDC JWT
       contents: read
     steps:
-      - uses: peavers/.github/actions/gh-app-token@main
+      - uses: peavers/.github/actions/gh-app-token@v1
         id: ghtoken
 
       - uses: actions/checkout@v4
