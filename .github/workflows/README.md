@@ -14,6 +14,7 @@ passed in a canary repo, and a breaking change becomes `@v2`.
 | `image.yml` | Build a Dockerfile or Jib image and push it to ECR, tagged with the semver or 7-char SHA (or `tag`) |
 | `deploy.yml` | Record new image tags in the deploy repo's manifests and commit; Argo CD applies the commit |
 | `dispatch.yml` | Send a `repository_dispatch` to another repo as the valhalla-ci App, e.g. parses-infra's `image-published` |
+| `wrangler.yml` | Build and publish a Cloudflare Worker: npm scripts, `wrangler deploy [--env]`, Worker secrets from Vault or a bulk JSON secret, optional smoke test |
 
 Nothing here holds cluster credentials: a deploy is a commit to
 `peavers-code/kubernetes-cluster` (or another deploy repo), Argo CD applies it

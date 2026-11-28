@@ -1,0 +1,225 @@
+# Build and publish a Cloudflare Worker with wrangler: install, the package's
+# build scripts, `wrangler deploy`, then the Worker's secrets. Checks belong in
+# a node.yml job that this one `needs`.
+#
+#   permissions:
+#     contents: read
+#     id-token: write        # Vault OIDC: the Cloudflare token, and Nexus
+#   jobs:
+#     edge:
+#       needs: node
+#       if: github.ref == 'refs/heads/master'
+#       uses: peavers/.github/.github/workflows/wrangler.yml@v1
+#       with:
+#         scripts: build
+#       secrets:
+#         worker-secrets: ${{ secrets.MY_WORKER_SECRETS }}   # optional
+#
+# The Cloudflare API token comes from Vault, never from the repo: every Worker
+# here deploys with kv/data/cluster/parses/edge's api_token unless
+# `cloudflare-token` names another.
+name: Wrangler
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Where wrangler.toml / wrangler.jsonc and package.json are.
+        type: string
+        default: "."
+      node-version:
+        description: Default is .nvmrc or .node-version when present, else 22.
+        type: string
+        default: ""
+      install:
+        type: string
+        default: "npm install --no-audit --no-fund"
+      scripts:
+        description: Space-separated npm scripts to run before deploying, e.g. build.
+        type: string
+        default: ""
+      nexus:
+        description: Write the Nexus npm scope into ~/.npmrc (private packages).
+        type: boolean
+        default: true
+      npm-scope:
+        type: string
+        default: "@parses"
+      environment:
+        description: Wrangler environment, passed as --env to deploy and to the secrets.
+        type: string
+        default: ""
+      cloudflare-token:
+        description: Vault path and key of the Cloudflare API token.
+        type: string
+        default: "kv/data/cluster/parses/edge api_token"
+      vault-secrets:
+        description: >-
+          Worker secrets to set from Vault, one `path key | NAME` per line, each
+          put as NAME after the deploy.
+        type: string
+        default: ""
+      require-worker-secrets:
+        description: >-
+          Skip the deploy, with a warning, when worker-secrets is empty, rather
+          than publish a Worker that cannot work without them.
+        type: boolean
+        default: false
+      smoke-url:
+        description: A URL to request after the deploy.
+        type: string
+        default: ""
+      smoke-status:
+        description: The HTTP status smoke-url must answer with.
+        type: string
+        default: "200"
+      runner:
+        description: Runner label. Default is the repo's RUNNER_LABEL, else Blacksmith.
+        type: string
+        default: ""
+    secrets:
+      worker-secrets:
+        description: A JSON object of Worker secrets, set with `wrangler secret bulk` after the deploy.
+        required: false
+
+jobs:
+  gate:
+    name: Secrets present
+    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'blacksmith-4vcpu-ubuntu-2404' }}
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+    steps:
+      - id: gate
+        env:
+          BULK: ${{ secrets.worker-secrets }}
+          REQUIRE: ${{ inputs.require-worker-secrets }}
+        run: |
+          if [ -z "$BULK" ] && [ "$REQUIRE" = true ]; then
+            echo "::warning::worker-secrets is empty, so the deploy is skipped rather than publish a Worker without them."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    name: Wrangler
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'blacksmith-4vcpu-ubuntu-2404' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node version
+        id: version
+        run: |
+          v="${{ inputs.node-version }}"
+          for f in .nvmrc .node-version; do
+            [ -z "$v" ] && [ -f "$f" ] && v="$(tr -d ' \nv' < "$f")"
+          done
+          echo "node=${v:-22}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.version.outputs.node }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - if: inputs.nexus
+        uses: peavers/.github/actions/valhalla-auth@v1
+        with:
+          npm: "true"
+          npm-scope: ${{ inputs.npm-scope }}
+
+      - name: Install
+        run: ${{ inputs.install }}
+
+      - name: Scripts
+        if: inputs.scripts != ''
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          for s in $SCRIPTS; do
+            echo "::group::npm run $s"
+            npm run "$s"
+            echo "::endgroup::"
+          done
+
+      # One Vault read for the token and any Worker secrets, each into the env
+      # under its NAME. vault-action takes them `;`-separated.
+      - name: Vault paths
+        id: paths
+        env:
+          TOKEN: ${{ inputs.cloudflare-token }}
+          EXTRA: ${{ inputs.vault-secrets }}
+        run: |
+          lines=("$TOKEN | CLOUDFLARE_API_TOKEN")
+          names=()
+          while IFS= read -r line; do
+            line="${line%%;*}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            [ -z "$line" ] && continue
+            name="${line##*|}"; name="${name//[[:space:]]/}"
+            if [ "${line#*|}" = "$line" ] || ! printf '%s' "$name" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$'; then
+              echo "::error::vault-secrets line is not 'path key | NAME': $line"; exit 1
+            fi
+            lines+=("$line"); names+=("$name")
+          done <<< "$EXTRA"
+          {
+            echo "list<<EOF"
+            last=$(( ${#lines[@]} - 1 ))
+            for i in "${!lines[@]}"; do
+              if [ "$i" -lt "$last" ]; then echo "${lines[$i]} ;"; else echo "${lines[$i]}"; fi
+            done
+            echo "EOF"
+            echo "names=${names[*]}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: peavers/.github/actions/valhalla-auth@v1
+        with:
+          secrets: ${{ steps.paths.outputs.list }}
+
+      - name: Deploy
+        env:
+          WRANGLER_ENV: ${{ inputs.environment }}
+        run: |
+          args=(); [ -n "$WRANGLER_ENV" ] && args=(--env "$WRANGLER_ENV")
+          # One retry: a deploy straight after another can be refused while the
+          # previous version is still settling.
+          npx wrangler deploy "${args[@]}" || { sleep 15; npx wrangler deploy "${args[@]}"; }
+
+      - name: Secrets from Vault
+        if: inputs.vault-secrets != ''
+        env:
+          WRANGLER_ENV: ${{ inputs.environment }}
+          NAMES: ${{ steps.paths.outputs.names }}
+        run: |
+          args=(); [ -n "$WRANGLER_ENV" ] && args=(--env "$WRANGLER_ENV")
+          for name in $NAMES; do
+            printf '%s' "${!name}" | npx wrangler secret put "$name" "${args[@]}"
+          done
+
+      - name: Secrets from the repo
+        env:
+          WRANGLER_ENV: ${{ inputs.environment }}
+          BULK: ${{ secrets.worker-secrets }}
+        run: |
+          if [ -z "$BULK" ]; then
+            echo "No worker-secrets passed; the Worker keeps the secrets it has."
+            exit 0
+          fi
+          args=(); [ -n "$WRANGLER_ENV" ] && args=(--env "$WRANGLER_ENV")
+          printf '%s' "$BULK" | npx wrangler secret bulk "${args[@]}"
+
+      - name: Smoke test
+        if: inputs.smoke-url != ''
+        env:
+          URL: ${{ inputs.smoke-url }}
+          WANT: ${{ inputs.smoke-status }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL")
+          echo "$URL answered $code (want $WANT)"
+          [ "$code" = "$WANT" ]
