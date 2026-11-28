@@ -18,6 +18,7 @@ actions/                 composite actions  ->  uses: peavers/.github/actions/<n
     image                     build a Dockerfile or Jib image -> ECR
     deploy                    record image tags in the deploy repo; Argo CD applies the commit
     dispatch                  repository_dispatch to another repo as the valhalla-ci App
+    wrangler                  build and publish a Cloudflare Worker, token from Vault
     sonarqube                 Gradle + optional Node coverage -> SonarQube scan
     mkdocs-pages              build MkDocs -> deploy to GitHub Pages
     cdk-deploy                deploy an AWS CDK app (+ optional Cloudflare DNS)
