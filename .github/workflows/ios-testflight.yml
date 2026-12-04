@@ -99,8 +99,8 @@ on:
         description: A path to cache between runs (e.g. a prebuilt XCFramework that prepare builds when missing).
         type: string
         default: ""
-      cache-key:
-        description: Cache key for cache-path.
+      cache-key-files:
+        description: Glob(s) whose hash keys the cache-path cache, e.g. Tools/libssh2/build.sh.
         type: string
         default: ""
       upload-note:
@@ -227,12 +227,12 @@ jobs:
           platform: ${{ inputs.platform == 'macos' && 'macOS' || 'iOS' }}
           generate: "false"
 
-      - name: Restore ${{ inputs.cache-path }}
+      - name: Restore cache
         if: inputs.cache-path != ''
         uses: actions/cache@v4
         with:
           path: ${{ inputs.cache-path }}
-          key: ${{ inputs.cache-key }}
+          key: prepare-${{ runner.os }}-${{ hashFiles(inputs.cache-key-files) }}
 
       - name: Prepare
         if: inputs.prepare != ''
