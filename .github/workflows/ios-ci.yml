@@ -41,6 +41,22 @@ on:
         default: |
           build/ci-snapshots/
           build/DerivedData/Logs/Test/*.xcresult/
+      prepare:
+        description: A shell command run on macOS after Xcode is selected, before scripts/ci.sh.
+        type: string
+        default: ""
+      cache-path:
+        description: A path to cache between macOS runs (e.g. an XCFramework prepare builds when missing).
+        type: string
+        default: ""
+      cache-key-files:
+        description: Glob(s) whose hash keys the cache-path cache, e.g. Tools/libssh2/build.sh.
+        type: string
+        default: ""
+      artifacts:
+        description: Paths to keep from every macOS run, pass or fail (e.g. build/screenshots), one per line.
+        type: string
+        default: ""
       linux-runner:
         description: Default is the repo's RUNNER_LABEL, else Blacksmith.
         type: string
@@ -85,6 +101,19 @@ jobs:
       - name: Install tools
         run: ./scripts/ci/install-tools.sh
 
+      - name: Restore cache
+        if: inputs.cache-path != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ inputs.cache-path }}
+          key: prepare-${{ runner.os }}-${{ hashFiles(inputs.cache-key-files) }}
+
+      - name: Prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -euo pipefail -c "$PREPARE"
+
       - name: Cache Swift packages
         uses: actions/cache@v4
         with:
@@ -106,5 +135,14 @@ jobs:
         with:
           name: macos-test-output
           path: ${{ inputs.failure-artifacts }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Keep artifacts
+        if: always() && inputs.artifacts != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: ${{ inputs.artifacts }}
           if-no-files-found: ignore
           retention-days: 14
