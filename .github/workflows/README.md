@@ -15,6 +15,8 @@ passed in a canary repo, and a breaking change becomes `@v2`.
 | `deploy.yml` | Record new image tags in the deploy repo's manifests and commit; Argo CD applies the commit |
 | `dispatch.yml` | Send a `repository_dispatch` to another repo as the valhalla-ci App, e.g. parses-infra's `image-published` |
 | `wrangler.yml` | Build and publish a Cloudflare Worker: npm scripts, `wrangler deploy [--env]`, Worker secrets from Vault or a bulk JSON secret, optional smoke test |
+| `ios-ci.yml` | Swift apps: `scripts/dev/check.sh` on Linux (pull requests), `scripts/ci.sh` on macOS when asked |
+| `ios-testflight.yml` | Archive, sign with the shared Apple identity over OIDC, upload to TestFlight; skips cleanly until `APPLE_SIGNING_ROLE_ARN` is set |
 
 Nothing here holds cluster credentials: a deploy is a commit to
 `peavers-code/kubernetes-cluster` (or another deploy repo), Argo CD applies it
@@ -54,6 +56,73 @@ commit SHAs: build with `tag: ${{ github.sha }}`, then `dispatch.yml` with
 payload naming the component and tag.
 
 Repo-specific checks stay as their own job beside `ci`.
+
+## Apple apps
+
+An app repo's CI and deploy are two short callers:
+
+```yaml
+# ci.yml
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ci:
+    if: github.event_name != 'push'
+    uses: peavers/.github/.github/workflows/ios-ci.yml@v1
+    with:
+      linux: ${{ github.event_name == 'pull_request' }}
+      macos: ${{ github.event_name == 'workflow_dispatch' }}
+  deploy:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write   # a called workflow can't grant itself more than its caller holds
+
+# deploy.yml
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+  workflow_call:
+concurrency:
+  group: deploy-testflight
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  testflight:
+    uses: peavers/.github/.github/workflows/ios-testflight.yml@v1
+    with:
+      app-name: Budget
+      team-id: ${{ vars.APPLE_TEAM_ID }}
+      project: Budget.xcodeproj
+      scheme: Budget
+      version: ${{ inputs.version }}
+      bundle-ids: ${{ vars.BUNDLE_ID_PREFIX }}.budget
+      profile-settings: BUDGET_PROFILE_APP ${{ vars.BUNDLE_ID_PREFIX }}.budget
+```
+
+Entitlements that depend on a capability someone has to tick by hand go in
+`build-settings`, gated on a repo variable in the caller, e.g.
+`APP_ENTITLEMENTS=${{ vars.CAPABILITIES_READY == 'true' && 'App/App.entitlements' || '' }}`.
+
+A deploy that needs steps the workflow doesn't have composes the actions it is
+made of: `actions/xcode-setup`, `actions/apple-signing` (OIDC, keychain, App
+Store Connect key, profiles, ExportOptions.plist, optional Push),
+`actions/testflight-upload` (archive, export, artifact, app-record check,
+upload) and `actions/apple-signing-cleanup` (with `if: always()`). The
+provisioning tool and `asc.py` live in `actions/apple-signing`; apps don't
+carry copies.
 
 ## Everything else
 

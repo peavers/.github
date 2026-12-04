@@ -1,0 +1,180 @@
+name: testflight-upload
+description: >-
+  Archive a signed App Store build, export it, keep the .ipa/.pkg as an
+  artifact and upload it to App Store Connect (TestFlight). Runs after
+  apple-signing. When the app record doesn't exist yet - Apple's API cannot
+  create one - it skips the upload and prints the one browser form to fill in.
+
+inputs:
+  project:
+    description: The .xcodeproj to archive (or set workspace).
+    default: ""
+  workspace:
+    description: The .xcworkspace to archive, instead of project.
+    default: ""
+  scheme:
+    required: true
+  platform:
+    description: ios or macos.
+    default: ios
+  team-id:
+    required: true
+  version:
+    description: MARKETING_VERSION for this build.
+    required: true
+  build-number:
+    description: CURRENT_PROJECT_VERSION for this build.
+    required: true
+  profiles:
+    description: The profiles output of apple-signing.
+    required: true
+  export-options:
+    description: The export-options output of apple-signing.
+    required: true
+  profile-settings:
+    description: >-
+      One "SETTING bundle.id" per line: the build setting the project reads
+      each profile's name from, e.g. "BUDGET_PROFILE_APP com.example.budget".
+      Leave empty when the project names its profiles itself.
+    default: ""
+  build-settings:
+    description: Extra KEY=VALUE build settings, one per line.
+    default: ""
+  app-bundle-id:
+    description: The app's bundle ID, to check its App Store Connect record exists.
+    required: true
+  app-name:
+    description: Name to suggest for the app record, shown when it doesn't exist yet.
+    required: true
+  sku:
+    description: SKU to suggest for the app record.
+    required: true
+  artifact-name:
+    description: Name of the uploaded .ipa/.pkg artifact (version and build number are appended).
+    required: true
+  retention-days:
+    default: "30"
+  upload-note:
+    description: A line added to the run summary after a successful upload.
+    default: It appears in TestFlight once Apple finishes processing.
+  working-directory:
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Archive
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PROJECT: ${{ inputs.project }}
+        WORKSPACE: ${{ inputs.workspace }}
+        SCHEME: ${{ inputs.scheme }}
+        PLATFORM: ${{ inputs.platform }}
+        TEAM_ID: ${{ inputs.team-id }}
+        VERSION: ${{ inputs.version }}
+        BUILD_NUMBER: ${{ inputs.build-number }}
+        PROFILES: ${{ inputs.profiles }}
+        PROFILE_SETTINGS: ${{ inputs.profile-settings }}
+        BUILD_SETTINGS: ${{ inputs.build-settings }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$WORKSPACE" ]]; then source=(-workspace "$WORKSPACE"); else source=(-project "$PROJECT"); fi
+        if [[ "$PLATFORM" == macos ]]; then destination='generic/platform=macOS'; else destination='generic/platform=iOS'; fi
+
+        settings=()
+        while read -r setting bundle; do
+          [[ -z "$setting" ]] && continue
+          name=$(awk -v id="$bundle" '$1 == id { $1 = ""; sub(/^ /, ""); print }' "$PROFILES")
+          if [[ -z "$name" ]]; then
+            echo "::error::No profile for $bundle (wanted by $setting). Is it in apple-signing's bundle-ids?"
+            exit 1
+          fi
+          settings+=("$setting=$name")
+        done <<<"$PROFILE_SETTINGS"
+        while IFS= read -r line; do
+          [[ -n "$line" ]] && settings+=("$line")
+        done <<<"$BUILD_SETTINGS"
+
+        xcodebuild archive \
+          "${source[@]}" \
+          -scheme "$SCHEME" \
+          -skipPackagePluginValidation \
+          -skipMacroValidation \
+          -configuration Release \
+          -destination "$destination" \
+          -archivePath "$RUNNER_TEMP/App.xcarchive" \
+          -quiet \
+          MARKETING_VERSION="$VERSION" \
+          CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+          COMPILER_INDEX_STORE_ENABLE=NO \
+          CODE_SIGN_STYLE=Manual \
+          CODE_SIGN_IDENTITY="Apple Distribution" \
+          DEVELOPMENT_TEAM="$TEAM_ID" \
+          ${settings[@]+"${settings[@]}"}
+
+    - name: Export
+      shell: bash
+      env:
+        EXPORT_OPTIONS: ${{ inputs.export-options }}
+      run: |
+        rm -rf "$RUNNER_TEMP/export"
+        xcodebuild -exportArchive \
+          -archivePath "$RUNNER_TEMP/App.xcarchive" \
+          -exportOptionsPlist "$EXPORT_OPTIONS" \
+          -exportPath "$RUNNER_TEMP/export"
+        ls -la "$RUNNER_TEMP/export"
+
+    - name: Keep the build as an artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}-${{ inputs.version }}-${{ inputs.build-number }}
+        path: |
+          ${{ runner.temp }}/export/*.ipa
+          ${{ runner.temp }}/export/*.pkg
+        retention-days: ${{ inputs.retention-days }}
+
+    - name: Check the app record exists
+      id: record
+      shell: bash
+      env:
+        BUNDLE_ID: ${{ inputs.app-bundle-id }}
+        APP_NAME: ${{ inputs.app-name }}
+        SKU: ${{ inputs.sku }}
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        set -euo pipefail
+        EXISTS=$(python3 "$GITHUB_ACTION_PATH/../apple-signing/asc.py" app-exists "$BUNDLE_ID")
+        echo "exists=$EXISTS" >> "$GITHUB_OUTPUT"
+        if [[ "$EXISTS" != true ]]; then
+          {
+            echo "### TestFlight upload skipped"
+            echo "There is no App Store Connect app record for \`$BUNDLE_ID\` yet, and Apple's API cannot create one."
+            echo "It only needs doing once, at [App Store Connect › My Apps › +](https://appstoreconnect.apple.com/apps):"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Platform | $([[ "$PLATFORM" == macos ]] && echo macOS || echo iOS) |"
+            echo "| Name | $APP_NAME |"
+            echo "| Primary language | English (U.S.) |"
+            echo "| Bundle ID | $BUNDLE_ID |"
+            echo "| SKU | $SKU |"
+            echo ""
+            echo "The signed build from this run is attached as an artifact, and the next deploy uploads automatically."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::No app record for $BUNDLE_ID yet - create it once in App Store Connect."
+        fi
+
+    - name: Upload to App Store Connect
+      if: steps.record.outputs.exists == 'true'
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        NOTE: ${{ inputs.upload-note }}
+      run: |
+        set -euo pipefail
+        if [[ "$PLATFORM" == macos ]]; then type=macos; file=$(find "$RUNNER_TEMP/export" -name '*.pkg' -type f | head -1)
+        else type=ios; file=$(find "$RUNNER_TEMP/export" -name '*.ipa' -type f | head -1); fi
+        xcrun altool --upload-app --type "$type" --file "$file" \
+          --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_API_ISSUER_ID"
+        echo "- Uploaded $(basename "$file") to App Store Connect. $NOTE" >> "$GITHUB_STEP_SUMMARY"

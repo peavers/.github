@@ -1,0 +1,279 @@
+# Archive an iOS (or Mac) app, sign it with the shared Apple identity and upload
+# it to TestFlight. A repo's deploy workflow stays a few lines:
+#
+#   permissions:
+#     contents: read
+#     id-token: write          # OIDC to the signing role
+#   jobs:
+#     testflight:
+#       uses: peavers/.github/.github/workflows/ios-testflight.yml@v1
+#       with:
+#         app-name: Budget
+#         team-id: ${{ vars.APPLE_TEAM_ID }}
+#         project: Budget.xcodeproj
+#         scheme: Budget
+#         bundle-ids: ${{ vars.BUNDLE_ID_PREFIX }}.budget
+#         profile-settings: BUDGET_PROFILE_APP ${{ vars.BUNDLE_ID_PREFIX }}.budget
+#
+# Signing needs no GitHub secrets. The identity lives once in AWS Secrets
+# Manager (peavers-code/apple-signing); a repo may read it once that stack
+# trusts it and the repo variable APPLE_SIGNING_ROLE_ARN is set. Until then the
+# deploy skips with a notice instead of failing, so main stays green while an
+# app is being set up.
+#
+# Version: v* tag > version input > MARKETING_VERSION in project.yml (with
+# version-scheme: commits, plus a third number counting commits since that
+# version was set). Build number: UTC YYMMDD.HHMMSS, always increasing.
+#
+# A job that needs steps this doesn't cover (another repo's source, capabilities
+# chosen at run time) composes the same actions itself: xcode-setup,
+# apple-signing, testflight-upload and apple-signing-cleanup.
+name: iOS TestFlight
+
+on:
+  workflow_call:
+    inputs:
+      app-name:
+        description: Human name, for the run summary, profile names and the app-record hint.
+        type: string
+        required: true
+      team-id:
+        description: Apple developer team ID.
+        type: string
+        required: true
+      scheme:
+        type: string
+        required: true
+      project:
+        description: The .xcodeproj (generated first when generate is true).
+        type: string
+        default: ""
+      workspace:
+        description: An .xcworkspace to archive instead of project.
+        type: string
+        default: ""
+      bundle-ids:
+        description: Every bundle ID the archive signs, app first, space- or newline-separated.
+        type: string
+        required: true
+      profile-settings:
+        description: One "SETTING bundle.id" per line, the build setting each profile name goes in.
+        type: string
+        default: ""
+      build-settings:
+        description: Extra KEY=VALUE build settings, one per line.
+        type: string
+        default: ""
+      platform:
+        description: ios or macos.
+        type: string
+        default: ios
+      name-prefix:
+        description: Profile name prefix. Default "<app-name> CI" (plus " Mac" for macos).
+        type: string
+        default: ""
+      sku:
+        description: SKU suggested for the app record. Default is the repository name.
+        type: string
+        default: ""
+      version:
+        description: Version override; empty uses the tag or project.yml.
+        type: string
+        default: ""
+      version-scheme:
+        description: project (MARKETING_VERSION as is) or commits (MARKETING_VERSION.<commits since it was set>).
+        type: string
+        default: project
+      xcode-version:
+        type: string
+        default: "26"
+      generate:
+        description: Generate the project with XcodeGen (scripts/ci/install-tools.sh, then xcodegen generate).
+        type: boolean
+        default: true
+      prepare:
+        description: A shell command run after Xcode is selected and before the project is generated.
+        type: string
+        default: ""
+      cache-path:
+        description: A path to cache between runs (e.g. a prebuilt XCFramework that prepare builds when missing).
+        type: string
+        default: ""
+      cache-key:
+        description: Cache key for cache-path.
+        type: string
+        default: ""
+      upload-note:
+        description: A line for the run summary after a successful upload.
+        type: string
+        default: It appears in TestFlight once Apple finishes processing.
+      retention-days:
+        description: How long to keep the signed .ipa/.pkg artifact.
+        type: number
+        default: 30
+      runner:
+        description: macOS runner. Default is the repo's MACOS_RUNNER_LABEL, else Blacksmith macOS 26.
+        type: string
+        default: ""
+      timeout-minutes:
+        type: number
+        default: 60
+    outputs:
+      version:
+        value: ${{ jobs.check.outputs.version }}
+      build-number:
+        value: ${{ jobs.check.outputs.build_number }}
+
+jobs:
+  # Skips the deploy rather than failing, until signing is switched on for this repo.
+  check:
+    name: Check signing is configured
+    runs-on: ${{ vars.RUNNER_LABEL || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
+      app_bundle_id: ${{ steps.check.outputs.app_bundle_id }}
+      artifact: ${{ steps.check.outputs.artifact }}
+    steps:
+      - id: check
+        env:
+          ROLE: ${{ vars.APPLE_SIGNING_ROLE_ARN }}
+          TEAM_ID: ${{ inputs.team-id }}
+          BUNDLE_IDS: ${{ inputs.bundle-ids }}
+          APP_NAME: ${{ inputs.app-name }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          read -r -a bundles <<<"$(echo $BUNDLE_IDS)"
+          echo "app_bundle_id=${bundles[0]:-}" >> "$GITHUB_OUTPUT"
+          artifact=$(tr -cd '[:alnum:]' <<<"$APP_NAME")
+          [[ "$PLATFORM" == macos ]] && artifact="$artifact-mac"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+          if [[ -z "$ROLE" ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping TestFlight: APPLE_SIGNING_ROLE_ARN isn't set on this repository. See peavers-code/apple-signing."
+            exit 0
+          fi
+          # A bundle ID built from an unset variable (".budget") or no team means the repo's
+          # signing variables are half set: fail loudly rather than sign something wrong.
+          if [[ -z "$TEAM_ID" || ${#bundles[@]} -eq 0 ]]; then
+            echo "::error::APPLE_SIGNING_ROLE_ARN is set, but team-id or bundle-ids is empty."
+            exit 1
+          fi
+          for id in "${bundles[@]}"; do
+            if [[ "$id" == .* || "$id" == *. || "$id" == *..* ]]; then
+              echo "::error::Bundle ID '$id' looks like it was built from an unset variable."
+              exit 1
+            fi
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: project.yml
+          sparse-checkout-cone-mode: false
+          # commits counts history since the version was set.
+          fetch-depth: ${{ inputs.version-scheme == 'commits' && '0' || '1' }}
+
+      - name: Resolve version and build number
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          SCHEME: ${{ inputs.version-scheme }}
+          APP_NAME: ${{ inputs.app-name }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            VERSION="$INPUT_VERSION"
+          else
+            BASE=$(sed -nE 's/^ *MARKETING_VERSION: *"?([0-9.]+)"?.*/\1/p' project.yml 2>/dev/null | head -1)
+            if [[ -z "$BASE" ]]; then
+              echo "::error::No MARKETING_VERSION in project.yml; pass version."
+              exit 1
+            fi
+            VERSION="$BASE"
+            if [[ "$SCHEME" == commits ]]; then
+              # The newest commit that changed how often this exact line appears: the one that
+              # set this version.
+              SINCE=$(git log -1 --format=%H -S "MARKETING_VERSION: \"$BASE\"" -- project.yml)
+              VERSION="$BASE.$(git rev-list --count "${SINCE:-HEAD}..HEAD")"
+            fi
+          fi
+          # YYMMDD.HHMMSS in UTC, without leading zeros in the time part (00:05:09 -> 509).
+          read -r DAY TIME <<< "$(date -u '+%y%m%d %H%M%S')"
+          BUILD_NUMBER="$DAY.$((10#$TIME))"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          label=$([[ "$PLATFORM" == macos ]] && echo " (Mac)" || true)
+          echo "### $APP_NAME$label $VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
+
+  testflight:
+    name: ${{ inputs.platform == 'macos' && 'macOS' || 'iOS' }} → TestFlight
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ${{ inputs.runner || vars.MACOS_RUNNER_LABEL || 'blacksmith-6vcpu-macos-26' }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: peavers/.github/actions/xcode-setup@v1
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          platform: ${{ inputs.platform == 'macos' && 'macOS' || 'iOS' }}
+          generate: "false"
+
+      - name: Restore ${{ inputs.cache-path }}
+        if: inputs.cache-path != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ inputs.cache-path }}
+          key: ${{ inputs.cache-key }}
+
+      - name: Prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -euo pipefail -c "$PREPARE"
+
+      - name: Generate project
+        if: inputs.generate
+        run: |
+          ./scripts/ci/install-tools.sh
+          .tools/bin/xcodegen generate
+
+      - uses: peavers/.github/actions/apple-signing@v1
+        id: signing
+        with:
+          role-arn: ${{ vars.APPLE_SIGNING_ROLE_ARN }}
+          team-id: ${{ inputs.team-id }}
+          bundle-ids: ${{ inputs.bundle-ids }}
+          platform: ${{ inputs.platform }}
+          name-prefix: ${{ inputs.name-prefix || format('{0} CI{1}', inputs.app-name, inputs.platform == 'macos' && ' Mac' || '') }}
+
+      - uses: peavers/.github/actions/testflight-upload@v1
+        with:
+          project: ${{ inputs.project }}
+          workspace: ${{ inputs.workspace }}
+          scheme: ${{ inputs.scheme }}
+          platform: ${{ inputs.platform }}
+          team-id: ${{ inputs.team-id }}
+          version: ${{ needs.check.outputs.version }}
+          build-number: ${{ needs.check.outputs.build_number }}
+          profiles: ${{ steps.signing.outputs.profiles }}
+          export-options: ${{ steps.signing.outputs.export-options }}
+          profile-settings: ${{ inputs.profile-settings }}
+          build-settings: ${{ inputs.build-settings }}
+          app-bundle-id: ${{ needs.check.outputs.app_bundle_id }}
+          app-name: ${{ inputs.app-name }}
+          sku: ${{ inputs.sku || github.event.repository.name }}
+          artifact-name: ${{ needs.check.outputs.artifact }}
+          retention-days: ${{ inputs.retention-days }}
+          upload-note: ${{ inputs.upload-note }}
+
+      - uses: peavers/.github/actions/apple-signing-cleanup@v1
+        if: always()
