@@ -1,0 +1,14 @@
+name: apple-signing-cleanup
+description: >-
+  Remove what apple-signing left on the runner: the job's keychain and the
+  App Store Connect key. Run it last, with if: always(), so a self-hosted Mac
+  never keeps either.
+
+runs:
+  using: composite
+  steps:
+    - name: Remove the signing keychain and API key
+      shell: bash
+      run: |
+        security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+        rm -rf ~/.private_keys

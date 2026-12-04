@@ -1,0 +1,110 @@
+# The checks every Swift app repo runs. macOS minutes are most of what CI
+# costs, so pull requests normally get only the Linux job, and the macOS run
+# is for the way to TestFlight or a hand dispatch:
+#
+#   jobs:
+#     ci:
+#       uses: peavers/.github/.github/workflows/ios-ci.yml@v1
+#       with:
+#         linux: ${{ github.event_name == 'pull_request' }}
+#         macos: ${{ github.event_name == 'workflow_dispatch' }}
+#
+#   linux  scripts/dev/linux-tools.sh, then scripts/dev/check.sh: format, lint and
+#          the Linux-clean package tests, exactly what a dev box runs.
+#   macos  scripts/ci/install-tools.sh, then scripts/ci.sh (CI_SCOPE passed through),
+#          with the Swift package caches restored.
+name: iOS CI
+
+on:
+  workflow_call:
+    inputs:
+      linux:
+        description: Run the Linux check job.
+        type: boolean
+        default: true
+      macos:
+        description: Run scripts/ci.sh on macOS.
+        type: boolean
+        default: false
+      ci-scope:
+        description: CI_SCOPE for scripts/ci.sh, e.g. packages or all.
+        type: string
+        default: all
+      xcode-version:
+        type: string
+        default: "26"
+      failure-artifacts:
+        description: >-
+          Paths to keep when the macOS job fails, one per line. SNAPSHOT_ARTIFACTS
+          (build/ci-snapshots in the workspace) is set for scripts/ci.sh to write into.
+        type: string
+        default: |
+          build/ci-snapshots/
+          build/DerivedData/Logs/Test/*.xcresult/
+      linux-runner:
+        description: Default is the repo's RUNNER_LABEL, else Blacksmith.
+        type: string
+        default: ""
+      macos-runner:
+        description: Default is the repo's MACOS_RUNNER_LABEL, else Blacksmith macOS 26.
+        type: string
+        default: ""
+      linux-timeout-minutes:
+        type: number
+        default: 20
+      macos-timeout-minutes:
+        type: number
+        default: 60
+
+jobs:
+  linux:
+    name: Format, lint & Linux tests
+    if: inputs.linux
+    runs-on: ${{ inputs.linux-runner || vars.RUNNER_LABEL || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: ${{ inputs.linux-timeout-minutes }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: ./scripts/dev/linux-tools.sh
+      - name: Check
+        run: ./scripts/dev/check.sh
+
+  macos:
+    name: Build & Test (macOS)
+    if: inputs.macos
+    runs-on: ${{ inputs.macos-runner || vars.MACOS_RUNNER_LABEL || 'blacksmith-6vcpu-macos-26' }}
+    timeout-minutes: ${{ inputs.macos-timeout-minutes }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: peavers/.github/actions/xcode-setup@v1
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          generate: "false"
+
+      - name: Install tools
+        run: ./scripts/ci/install-tools.sh
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/DerivedData/SourcePackages
+            Packages/*/.build
+          key: spm-${{ runner.os }}-xcode${{ inputs.xcode-version }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved', 'project.yml') }}
+          restore-keys: spm-${{ runner.os }}-xcode${{ inputs.xcode-version }}-
+
+      - name: Build & test
+        env:
+          CI_SCOPE: ${{ inputs.ci-scope }}
+          SNAPSHOT_ARTIFACTS: ${{ github.workspace }}/build/ci-snapshots
+        run: ./scripts/ci.sh
+
+      - name: Keep test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-test-output
+          path: ${{ inputs.failure-artifacts }}
+          if-no-files-found: ignore
+          retention-days: 14

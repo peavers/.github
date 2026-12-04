@@ -1,0 +1,76 @@
+name: xcode-setup
+description: >-
+  Select an Xcode release (never a beta), make sure the platform SDK is
+  installed, and optionally generate the project with XcodeGen through the
+  repo's own scripts/ci/install-tools.sh.
+
+inputs:
+  xcode-version:
+    description: >-
+      Xcode version prefix, e.g. "26" or "27.0". Betas are skipped even when
+      their app name hides the word (the images symlink 'Xcode_27.2.app' to a
+      seed), because App Store Connect refuses uploads built with one (90301).
+    required: true
+  platform:
+    description: SDK to make sure of - iOS, macOS or watchOS. macOS needs no download.
+    default: iOS
+  generate:
+    description: Run ./scripts/ci/install-tools.sh, then .tools/bin/xcodegen generate.
+    default: "true"
+  working-directory:
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode ${{ inputs.xcode-version }}
+      shell: bash
+      env:
+        XCODE_VERSION: ${{ inputs.xcode-version }}
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        set -euo pipefail
+        echo "Installed Xcodes:"
+        for app in /Applications/Xcode*.app; do
+          version=$("$app/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | tr '\n' ' ' || true)
+          echo "  $app -> $(/usr/bin/readlink -f "$app") ($version)"
+        done
+        XCODE=""
+        for app in $(ls -d /Applications/Xcode_${XCODE_VERSION}*.app /Applications/Xcode-${XCODE_VERSION}*.app 2>/dev/null | sort -V -r); do
+          # A name without "beta" can still be a symlink to a seed: check where it points and
+          # whether the build is a seed. Seeds have a 5xxx build and a letter (27A5228h);
+          # releases can end in a letter too (16A242d), so the letter alone proves nothing.
+          real=$(/usr/bin/readlink -f "$app")
+          build=$("$app/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | sed -n 's/^Build version //p')
+          if [[ "$real" == *[Bb]eta* || "$build" =~ ^[0-9]+[A-Z]5[0-9]{3}[a-z]$ ]]; then
+            echo "Skipping $app: a beta ($build)"
+            continue
+          fi
+          XCODE="$app"
+          break
+        done
+        if [[ -z "$XCODE" ]]; then
+          echo "::error::No Xcode ${XCODE_VERSION} release on this runner (betas are skipped)."
+          exit 1
+        fi
+        sudo xcode-select -s "$XCODE"
+        xcodebuild -version
+        sudo xcodebuild -runFirstLaunch
+        case "$PLATFORM" in
+          iOS) sdk=iphoneos ;;
+          watchOS) sdk=watchos ;;
+          *) sdk="" ;;
+        esac
+        if [[ -n "$sdk" ]] && ! xcodebuild -showsdks | grep -q "$sdk"; then
+          echo "Downloading the $PLATFORM platform for $XCODE"
+          sudo xcodebuild -downloadPlatform "$PLATFORM"
+        fi
+        xcodebuild -showsdks | grep -E "iphoneos|iphonesimulator|watchos|macosx" || true
+
+    - name: Generate project
+      if: inputs.generate == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        ./scripts/ci/install-tools.sh
+        .tools/bin/xcodegen generate

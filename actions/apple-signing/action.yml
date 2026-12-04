@@ -1,0 +1,202 @@
+name: apple-signing
+description: >-
+  Sign for the App Store with the one shared Apple identity: assume the
+  signing role over OIDC, read the distribution certificate and the App Store
+  Connect API key from AWS Secrets Manager, import them into a keychain that
+  lives for this job, then create or refresh an App Store profile per bundle
+  ID and write ExportOptions.plist. No GitHub secrets are involved. Pair it
+  with apple-signing-cleanup (if: always()) at the end of the job.
+
+# The identity lives in peavers-code/apple-signing. A repository can read it once
+# that stack trusts it and its APPLE_SIGNING_ROLE_ARN variable is set; the job
+# calling this needs `id-token: write`.
+#
+# Afterwards the job has, in its environment:
+#   APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID
+#   ~/.private_keys/AuthKey_<id>.p8 (where altool and asc.py look for it)
+#   ASC_PY - this repo's App Store Connect helper (app-exists, ensure-push, ensure-capability)
+
+inputs:
+  role-arn:
+    description: The signing role, normally vars.APPLE_SIGNING_ROLE_ARN.
+    required: true
+  team-id:
+    description: Apple developer team ID.
+    required: true
+  bundle-ids:
+    description: Every bundle ID the archive signs (app, extensions, watch app), space- or newline-separated.
+    required: true
+  name-prefix:
+    description: >-
+      Profiles are named "<prefix> <bundle ID>". Must differ per platform when
+      a Mac app shares the iOS bundle IDs.
+    required: true
+  platform:
+    description: ios or macos. macos also imports the Mac installer certificate that signs the .pkg.
+    default: ios
+  register-missing:
+    description: Register bundle IDs that don't exist yet (POST /v1/bundleIds).
+    default: "true"
+  ensure-push:
+    description: >-
+      A bundle ID to turn Push Notifications on for, registering it first if
+      needed. A failure is reported as push-ready=false rather than failing
+      the job, so the caller can sign without the push entitlement.
+    default: ""
+  aws-region:
+    default: us-east-1
+
+outputs:
+  export-options:
+    description: Path to ExportOptions.plist for xcodebuild -exportArchive.
+    value: ${{ steps.profiles.outputs.export-options }}
+  profiles:
+    description: Path to a file with one "<bundle ID> <profile name>" line per bundle.
+    value: ${{ steps.profiles.outputs.profiles }}
+  push-ready:
+    description: true when ensure-push succeeded.
+    value: ${{ steps.push.outputs.ready }}
+
+runs:
+  using: composite
+  steps:
+    - uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+
+    - name: Fetch the Apple signing identity
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        set -euo pipefail
+        # Secrets Manager values are NOT masked automatically. Mask first, use second: a value
+        # that reaches a log before ::add-mask:: is already published.
+        secret() { aws secretsmanager get-secret-value --secret-id "$1" --query SecretString --output text; }
+        key=$(secret apple/app-store-connect-api-key)
+        cert=$(secret apple/distribution-certificate)
+        key_id=$(jq -r .keyId <<<"$key")
+        issuer=$(jq -r .issuerId <<<"$key")
+        private_key=$(jq -r .privateKey <<<"$key")
+        p12=$(jq -r .p12 <<<"$cert")
+        p12_password=$(jq -r .password <<<"$cert")
+        for value in "$private_key" "$p12" "$p12_password"; do echo "::add-mask::$value"; done
+
+        # Names a keychain that lives for one job. Generated, never stored.
+        keychain_password=$(openssl rand -base64 24)
+        echo "::add-mask::$keychain_password"
+        KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+        security create-keychain -p "$keychain_password" "$KEYCHAIN"
+        security set-keychain-settings -lut 21600 "$KEYCHAIN"
+        security unlock-keychain -p "$keychain_password" "$KEYCHAIN"
+        import_p12() {
+          local file="$RUNNER_TEMP/certificate.p12"
+          base64 --decode <<<"$1" > "$file"
+          security import "$file" -k "$KEYCHAIN" -P "$2" \
+            -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/security
+          rm -f "$file"
+        }
+        import_p12 "$p12" "$p12_password"
+
+        if [[ "$PLATFORM" == macos ]]; then
+          # A Mac App Store upload is a .pkg signed with "3rd Party Mac Developer Installer",
+          # a different identity from the Apple Distribution certificate that signs the app.
+          installer=$(secret apple/mac-installer-certificate)
+          installer_p12=$(jq -r .p12 <<<"$installer")
+          installer_password=$(jq -r .password <<<"$installer")
+          for value in "$installer_p12" "$installer_password"; do echo "::add-mask::$value"; done
+          import_p12 "$installer_p12" "$installer_password"
+        fi
+
+        security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$keychain_password" "$KEYCHAIN" > /dev/null
+        # shellcheck disable=SC2046
+        security list-keychain -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+        security find-identity -v "$KEYCHAIN"
+
+        serial=$(security find-certificate -a -c "Apple Distribution" -p "$KEYCHAIN" \
+          | openssl x509 -noout -serial | cut -d= -f2)
+        if [[ -z "$serial" ]]; then
+          echo "::error::apple/distribution-certificate doesn't hold an Apple Distribution certificate."
+          exit 1
+        fi
+        if [[ "$PLATFORM" == macos ]]; then
+          installer_identity=$(security find-certificate -a -c "3rd Party Mac Developer Installer" "$KEYCHAIN" \
+            | sed -nE 's/.*"labl"<blob>="([^"]+)".*/\1/p' | head -1)
+          if [[ -z "$installer_identity" ]]; then
+            echo "::error::apple/mac-installer-certificate doesn't hold a Mac Installer Distribution certificate."
+            exit 1
+          fi
+          echo "INSTALLER_IDENTITY=$installer_identity" >> "$GITHUB_ENV"
+        fi
+
+        # altool and asc.py look for the key in ~/.private_keys.
+        mkdir -p ~/.private_keys
+        base64 --decode <<<"$private_key" > ~/.private_keys/AuthKey_"$key_id".p8
+        {
+          echo "APP_STORE_CONNECT_API_KEY_ID=$key_id"
+          echo "APP_STORE_CONNECT_API_ISSUER_ID=$issuer"
+          echo "CERTIFICATE_SERIAL=$serial"
+          echo "ASC_PY=$GITHUB_ACTION_PATH/asc.py"
+        } >> "$GITHUB_ENV"
+
+    - name: Turn on Push for ${{ inputs.ensure-push }}
+      id: push
+      if: inputs.ensure-push != ''
+      shell: bash
+      env:
+        BUNDLE_ID: ${{ inputs.ensure-push }}
+      run: |
+        if python3 "$ASC_PY" ensure-push "$BUNDLE_ID"; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          echo "::warning::Couldn't turn on Push Notifications for $BUNDLE_ID; this build is signed without push."
+        fi
+
+    - name: Install provisioning profiles
+      id: profiles
+      shell: bash
+      env:
+        BUNDLE_IDS: ${{ inputs.bundle-ids }}
+        NAME_PREFIX: ${{ inputs.name-prefix }}
+        PLATFORM: ${{ inputs.platform }}
+        REGISTER_MISSING: ${{ inputs.register-missing }}
+        TEAM_ID: ${{ inputs.team-id }}
+      run: |
+        set -euo pipefail
+        PROFILES="$RUNNER_TEMP/profiles.txt"
+        EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
+        args=()
+        if [[ "$PLATFORM" == macos ]]; then args+=(--profile-type MAC_APP_STORE); fi
+        if [[ "$REGISTER_MISSING" == true ]]; then args+=(--register-missing); fi
+        # shellcheck disable=SC2086
+        swift run --package-path "$GITHUB_ACTION_PATH/provisioning" \
+          --scratch-path "$RUNNER_TEMP/provisioning-build" provisioning \
+          --key ~/.private_keys/AuthKey_"$APP_STORE_CONNECT_API_KEY_ID".p8 \
+          --key-id "$APP_STORE_CONNECT_API_KEY_ID" \
+          --issuer "$APP_STORE_CONNECT_API_ISSUER_ID" \
+          --certificate-serial "$CERTIFICATE_SERIAL" \
+          --name-prefix "$NAME_PREFIX" \
+          --output "$PROFILES" \
+          ${args[@]+"${args[@]}"} \
+          $BUNDLE_IDS
+
+        rm -f "$EXPORT_OPTIONS"
+        plist=(-c "Add :method string app-store-connect"
+               -c "Add :teamID string $TEAM_ID"
+               -c "Add :signingStyle string manual"
+               -c "Add :signingCertificate string Apple Distribution"
+               -c "Add :uploadSymbols bool true"
+               -c "Add :manageAppVersionAndBuildNumber bool false"
+               -c "Add :provisioningProfiles dict")
+        if [[ "$PLATFORM" == macos ]]; then
+          plist+=(-c "Add :installerSigningCertificate string $INSTALLER_IDENTITY")
+        fi
+        /usr/libexec/PlistBuddy "${plist[@]}" "$EXPORT_OPTIONS"
+        while read -r id name; do
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$id string $name" "$EXPORT_OPTIONS"
+        done < "$PROFILES"
+
+        echo "profiles=$PROFILES" >> "$GITHUB_OUTPUT"
+        echo "export-options=$EXPORT_OPTIONS" >> "$GITHUB_OUTPUT"
