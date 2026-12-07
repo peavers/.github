@@ -15,7 +15,7 @@ inputs:
   scheme:
     required: true
   platform:
-    description: ios or macos.
+    description: ios, tvos or macos.
     default: ios
   team-id:
     required: true
@@ -80,7 +80,11 @@ runs:
       run: |
         set -euo pipefail
         if [[ -n "$WORKSPACE" ]]; then source=(-workspace "$WORKSPACE"); else source=(-project "$PROJECT"); fi
-        if [[ "$PLATFORM" == macos ]]; then destination='generic/platform=macOS'; else destination='generic/platform=iOS'; fi
+        case "$PLATFORM" in
+          macos) destination='generic/platform=macOS' ;;
+          tvos) destination='generic/platform=tvOS' ;;
+          *) destination='generic/platform=iOS' ;;
+        esac
 
         settings=()
         while read -r setting bundle; do
@@ -154,7 +158,7 @@ runs:
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
-            echo "| Platform | $([[ "$PLATFORM" == macos ]] && echo macOS || echo iOS) |"
+            echo "| Platform | $(case "$PLATFORM" in macos) echo macOS ;; tvos) echo tvOS ;; *) echo iOS ;; esac) |"
             echo "| Name | $APP_NAME |"
             echo "| Primary language | English (U.S.) |"
             echo "| Bundle ID | $BUNDLE_ID |"
@@ -174,6 +178,7 @@ runs:
       run: |
         set -euo pipefail
         if [[ "$PLATFORM" == macos ]]; then type=macos; file=$(find "$RUNNER_TEMP/export" -name '*.pkg' -type f | head -1)
+        elif [[ "$PLATFORM" == tvos ]]; then type=appletvos; file=$(find "$RUNNER_TEMP/export" -name '*.ipa' -type f | head -1)
         else type=ios; file=$(find "$RUNNER_TEMP/export" -name '*.ipa' -type f | head -1); fi
         xcrun altool --upload-app --type "$type" --file "$file" \
           --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_API_ISSUER_ID"

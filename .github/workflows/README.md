@@ -16,7 +16,7 @@ passed in a canary repo, and a breaking change becomes `@v2`.
 | `dispatch.yml` | Send a `repository_dispatch` to another repo as the valhalla-ci App, e.g. parses-infra's `image-published` |
 | `wrangler.yml` | Build and publish a Cloudflare Worker: npm scripts, `wrangler deploy [--env]`, Worker secrets from Vault or a bulk JSON secret, optional smoke test |
 | `ios-ci.yml` | Swift apps: `scripts/dev/check.sh` on Linux (pull requests), `scripts/ci.sh` on macOS when asked |
-| `ios-testflight.yml` | Archive, sign with the shared Apple identity over OIDC, upload to TestFlight; skips cleanly until `APPLE_SIGNING_ROLE_ARN` is set |
+| `ios-testflight.yml` | Archive an iOS, tvOS or Mac app, sign with the shared Apple identity over OIDC, upload to TestFlight; skips cleanly until `APPLE_SIGNING_ROLE_ARN` is set |
 
 Nothing here holds cluster credentials: a deploy is a commit to
 `peavers-code/kubernetes-cluster` (or another deploy repo), Argo CD applies it
