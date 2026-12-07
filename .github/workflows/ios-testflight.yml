@@ -1,4 +1,4 @@
-# Archive an iOS (or Mac) app, sign it with the shared Apple identity and upload
+# Archive an iOS (or Apple TV, or Mac) app, sign it with the shared Apple identity and upload
 # it to TestFlight. A repo's deploy workflow stays a few lines:
 #
 #   permissions:
@@ -65,11 +65,11 @@ on:
         type: string
         default: ""
       platform:
-        description: ios or macos.
+        description: ios, tvos or macos. A tvOS app may share its iOS app's bundle ID and record (add the tvOS platform to the record once).
         type: string
         default: ios
       name-prefix:
-        description: Profile name prefix. Default "<app-name> CI" (plus " Mac" for macos).
+        description: Profile name prefix. Default "<app-name> CI" (plus " Mac" for macos, " TV" for tvos).
         type: string
         default: ""
       sku:
@@ -150,6 +150,7 @@ jobs:
           echo "app_bundle_id=${bundles[0]:-}" >> "$GITHUB_OUTPUT"
           artifact=$(tr -cd '[:alnum:]' <<<"$APP_NAME")
           [[ "$PLATFORM" == macos ]] && artifact="$artifact-mac"
+          [[ "$PLATFORM" == tvos ]] && artifact="$artifact-tv"
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
           if [[ -z "$ROLE" ]]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -209,11 +210,11 @@ jobs:
           BUILD_NUMBER="$DAY.$((10#$TIME))"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
-          label=$([[ "$PLATFORM" == macos ]] && echo " (Mac)" || true)
+          label=$(case "$PLATFORM" in macos) echo " (Mac)" ;; tvos) echo " (Apple TV)" ;; esac)
           echo "### $APP_NAME$label $VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
 
   testflight:
-    name: ${{ inputs.platform == 'macos' && 'macOS' || 'iOS' }} → TestFlight
+    name: ${{ inputs.platform == 'macos' && 'macOS' || inputs.platform == 'tvos' && 'tvOS' || 'iOS' }} → TestFlight
     needs: check
     if: needs.check.outputs.ready == 'true'
     runs-on: ${{ inputs.runner || vars.MACOS_RUNNER_LABEL || 'blacksmith-6vcpu-macos-26' }}
@@ -224,7 +225,7 @@ jobs:
       - uses: peavers/.github/actions/xcode-setup@v1
         with:
           xcode-version: ${{ inputs.xcode-version }}
-          platform: ${{ inputs.platform == 'macos' && 'macOS' || 'iOS' }}
+          platform: ${{ inputs.platform == 'macos' && 'macOS' || inputs.platform == 'tvos' && 'tvOS' || 'iOS' }}
           generate: "false"
 
       - name: Restore cache
@@ -253,7 +254,7 @@ jobs:
           team-id: ${{ inputs.team-id }}
           bundle-ids: ${{ inputs.bundle-ids }}
           platform: ${{ inputs.platform }}
-          name-prefix: ${{ inputs.name-prefix || format('{0} CI{1}', inputs.app-name, inputs.platform == 'macos' && ' Mac' || '') }}
+          name-prefix: ${{ inputs.name-prefix || format('{0} CI{1}', inputs.app-name, inputs.platform == 'macos' && ' Mac' || inputs.platform == 'tvos' && ' TV' || '') }}
 
       - uses: peavers/.github/actions/testflight-upload@v1
         with:

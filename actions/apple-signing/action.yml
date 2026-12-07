@@ -32,7 +32,7 @@ inputs:
       a Mac app shares the iOS bundle IDs.
     required: true
   platform:
-    description: ios or macos. macos also imports the Mac installer certificate that signs the .pkg.
+    description: ios, tvos or macos. macos also imports the Mac installer certificate that signs the .pkg.
     default: ios
   register-missing:
     description: Register bundle IDs that don't exist yet (POST /v1/bundleIds).
@@ -169,6 +169,7 @@ runs:
         EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
         args=()
         if [[ "$PLATFORM" == macos ]]; then args+=(--profile-type MAC_APP_STORE); fi
+        if [[ "$PLATFORM" == tvos ]]; then args+=(--profile-type TVOS_APP_STORE); fi
         if [[ "$REGISTER_MISSING" == true ]]; then args+=(--register-missing); fi
         # shellcheck disable=SC2086
         swift run --package-path "$GITHUB_ACTION_PATH/provisioning" \
