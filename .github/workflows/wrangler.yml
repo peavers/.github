@@ -17,7 +17,8 @@
 #
 # The Cloudflare API token comes from Vault, never from the repo: every Worker
 # here deploys with kv/data/cluster/parses/edge's api_token unless
-# `cloudflare-token` names another.
+# `cloudflare-token` names another. A token only one repo may have sits behind a
+# Vault role bound to that repo: name it in `vault-role`.
 name: Wrangler
 
 on:
@@ -53,6 +54,10 @@ on:
         description: Vault path and key of the Cloudflare API token.
         type: string
         default: "kv/data/cluster/parses/edge api_token"
+      vault-role:
+        description: Vault role that reads cloudflare-token and vault-secrets.
+        type: string
+        default: ci
       vault-secrets:
         description: >-
           Worker secrets to set from Vault, one `path key | NAME` per line, each
@@ -180,6 +185,7 @@ jobs:
 
       - uses: peavers/.github/actions/valhalla-auth@v1
         with:
+          role: ${{ inputs.vault-role }}
           secrets: ${{ steps.paths.outputs.list }}
 
       - name: Deploy
