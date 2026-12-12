@@ -70,6 +70,13 @@ inputs:
       becoming unmovable. Values land in the environment for later steps.
     required: false
     default: ""
+  role:
+    description: >-
+      Vault role that reads `secrets`. The shared `ci` role serves every repo, so
+      a secret only one repo may have sits behind a role bound to that repo.
+      Nexus credentials always come through `ci`.
+    required: false
+    default: ci
   strict:
     description: Delete the runner-mounted credentials first, proving the job does not use them.
     required: false
@@ -154,7 +161,7 @@ runs:
         url: ${{ steps.vault.outputs.url }}
         method: jwt
         path: jwt-github
-        role: ci
+        role: ${{ inputs.role }}
         jwtGithubAudience: https://vault.internal
         tlsSkipVerify: ${{ steps.vault.outputs.tls-skip-verify }}
         exportToken: false
