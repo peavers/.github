@@ -12,13 +12,14 @@
 #       uses: peavers/.github/.github/workflows/wrangler.yml@v1
 #       with:
 #         scripts: build
+#         cloudflare-token: kv/data/cluster/my-app/edge api_token
+#         vault-role: my-app-deploy
 #       secrets:
 #         worker-secrets: ${{ secrets.MY_WORKER_SECRETS }}   # optional
 #
-# The Cloudflare API token comes from Vault, never from the repo: every Worker
-# here deploys with kv/data/cluster/parses/edge's api_token unless
-# `cloudflare-token` names another. A token only one repo may have sits behind a
-# Vault role bound to that repo: name it in `vault-role`.
+# The Cloudflare API token comes from Vault, never from the repo. Each repo has one
+# that can deploy its own Workers and no others, behind a Vault role that only its
+# default branch gets. The shared `ci` role reads no Cloudflare deploy token.
 name: Wrangler
 
 on:
@@ -51,13 +52,13 @@ on:
         type: string
         default: ""
       cloudflare-token:
-        description: Vault path and key of the Cloudflare API token.
+        description: Vault path and key of the repo's own Cloudflare API token.
         type: string
-        default: "kv/data/cluster/parses/edge api_token"
+        required: true
       vault-role:
-        description: Vault role that reads cloudflare-token and vault-secrets.
+        description: The repo's own Vault role, which reads cloudflare-token and vault-secrets.
         type: string
-        default: ci
+        required: true
       vault-secrets:
         description: >-
           Worker secrets to set from Vault, one `path key | NAME` per line, each
