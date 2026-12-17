@@ -17,6 +17,7 @@ passed in a canary repo, and a breaking change becomes `@v2`.
 | `wrangler.yml` | Build and publish a Cloudflare Worker: npm scripts, `wrangler deploy [--env]`, Worker secrets from Vault or a bulk JSON secret, optional smoke test |
 | `ios-ci.yml` | Swift apps: `scripts/dev/check.sh` on Linux (pull requests), `scripts/ci.sh` on macOS when asked |
 | `ios-testflight.yml` | Archive an iOS, tvOS or Mac app, sign with the shared Apple identity over OIDC, upload to TestFlight; skips cleanly until `APPLE_SIGNING_ROLE_ARN` is set |
+| `dependabot-automerge.yml` | Turn on auto-merge for Dependabot's patch and minor updates, so they merge when the default branch's required checks pass; majors stay open |
 
 Nothing here holds cluster credentials: a deploy is a commit to
 `peavers-code/kubernetes-cluster` (or another deploy repo), Argo CD applies it
@@ -123,6 +124,52 @@ Store Connect key, profiles, ExportOptions.plist, optional Push),
 upload) and `actions/apple-signing-cleanup` (with `if: always()`). The
 provisioning tool and `asc.py` live in `actions/apple-signing`; apps don't
 carry copies.
+
+## Dependabot
+
+Each repo keeps its own `.github/dependabot.yml` (what to update, grouped,
+with a cooldown) and a caller that lets the small updates merge themselves:
+
+```yaml
+# .github/workflows/dependabot.yml
+name: Dependabot
+on: pull_request_target
+permissions: {}
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write   # Vault, for the valhalla-ci App token
+    uses: peavers/.github/.github/workflows/dependabot-automerge.yml@v1
+```
+
+It only enables GitHub's auto-merge, so the repo must allow auto-merge and its
+default branch must require at least one status check (a ruleset); without one
+it fails and leaves the PR open rather than merge before CI runs. It never
+checks out the PR, which is what makes `pull_request_target` safe here.
+Application updates merge as the valhalla-ci App so the merge commit runs the
+push-to-main build and deploy (a GITHUB_TOKEN merge starts no workflows);
+GitHub Actions updates merge with GITHUB_TOKEN and deploy nothing.
+
+A `dependabot.yml` in the same shape for every ecosystem:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3        # let a bad release be yanked first; security updates skip it
+    groups:
+      npm:                   # patches and minors together: one PR that merges itself
+        update-types: [minor, patch]
+```
+
+Majors arrive one PR each and wait for a person.
 
 ## Everything else
 
