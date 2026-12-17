@@ -124,6 +124,32 @@ jobs:
       - if: inputs.builder == 'dockerfile'
         uses: docker/setup-buildx-action@v3
 
+      # Docker Hardened Images: a Dockerfile that builds FROM dhi.io gets a login that can only
+      # read (Vault kv/cluster/_shared/dhi-pull), on any branch. Others are left as they are.
+      - name: Hardened bases
+        id: dhi
+        if: inputs.builder == 'dockerfile'
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile != '' && inputs.dockerfile || format('{0}/Dockerfile', inputs.context) }}
+        run: |
+          if grep -Eiq '^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?dhi\.io/' "$DOCKERFILE"; then
+            echo "uses=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.dhi.outputs.uses == 'true'
+        uses: peavers/.github/actions/valhalla-auth@v1
+        with:
+          secrets: |
+            kv/data/cluster/_shared/dhi-pull username | DHI_USERNAME ;
+            kv/data/cluster/_shared/dhi-pull token | DHI_TOKEN
+
+      - if: steps.dhi.outputs.uses == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: dhi.io
+          username: ${{ env.DHI_USERNAME }}
+          password: ${{ env.DHI_TOKEN }}
+
       - if: inputs.builder == 'dockerfile' && inputs.nexus-secrets
         uses: peavers/.github/actions/valhalla-auth@v1
         with:
