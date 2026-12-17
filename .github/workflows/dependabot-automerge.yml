@@ -1,0 +1,133 @@
+name: Dependabot auto-merge
+
+# Lets Dependabot's patch and minor updates merge themselves once the branch's required checks
+# pass, so fixes land without anyone clicking. A major update, or anything outside `update-types`,
+# is left open for a person.
+#
+# Safe by construction:
+#   - It only turns on GitHub's auto-merge, which waits for the default branch's REQUIRED status
+#     checks. When the branch requires none, auto-merge would merge on the spot, before CI has
+#     run, so this refuses and leaves the PR open instead. Require a check first (a ruleset).
+#   - It never checks out or runs the pull request's code, which is what makes the
+#     pull_request_target trigger below safe to use.
+#   - Only pull requests Dependabot opened from this repository qualify.
+#
+# Who merges matters. A merge made with GITHUB_TOKEN starts no workflows, so a bump merged that
+# way would never reach the push-to-main build and deploy. Updates to application dependencies are
+# therefore merged as the valhalla-ci App (token from Vault over OIDC), whose merge commit runs CI
+# like anyone's. GitHub Actions updates change only workflow files, which that App may not write,
+# and production already runs the same code, so those merge with GITHUB_TOKEN and deploy nothing.
+#
+# Caller, as .github/workflows/dependabot.yml:
+#
+#   name: Dependabot
+#   on: pull_request_target
+#   permissions: {}
+#   jobs:
+#     automerge:
+#       if: github.event.pull_request.user.login == 'dependabot[bot]'
+#       permissions:
+#         contents: write
+#         pull-requests: write
+#         id-token: write   # Vault, for the valhalla-ci App token
+#       uses: peavers/.github/.github/workflows/dependabot-automerge.yml@v1
+#
+# pull_request_target, not pull_request: Dependabot's own pull_request runs get a read-only token
+# and no OIDC, so they could neither enable auto-merge nor reach Vault.
+
+on:
+  workflow_call:
+    inputs:
+      update-types:
+        description: >-
+          Space-separated update types that merge themselves, as dependabot/fetch-metadata names
+          them. A grouped PR counts as its largest update.
+        type: string
+        default: version-update:semver-patch version-update:semver-minor
+      merge-method:
+        description: squash, rebase or merge - one the repository allows.
+        type: string
+        default: squash
+      runner:
+        description: >-
+          Runner label. Defaults to vars.RUNNER_LABEL, then Blacksmith (Cloudflare challenges the
+          Vault tunnel from GitHub-hosted runners).
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  automerge:
+    name: Auto-merge
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 10
+    steps:
+      - name: Read the update
+        id: meta
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          DEPS: ${{ steps.meta.outputs.dependency-names }}
+          ALLOWED: ${{ inputs.update-types }}
+        run: |
+          set -euo pipefail
+          echo "update: ${ECOSYSTEM} ${UPDATE_TYPE:-unknown} (${DEPS})"
+
+          case " ${ALLOWED} " in
+            *" ${UPDATE_TYPE} "*) ;;
+            *)
+              echo "::notice::${UPDATE_TYPE:-an unknown update type} is not one that merges itself; left open for review"
+              echo "merge=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+
+          # Required checks from rulesets, then from classic branch protection.
+          rules=$(gh api "repos/${REPO}/rules/branches/${BASE}" \
+            --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]] | length')
+          classic=$(gh api "repos/${REPO}/branches/${BASE}" \
+            --jq '.protection.required_status_checks.contexts // [] | length')
+          if [ "$((rules + classic))" -eq 0 ]; then
+            echo "::error::${BASE} requires no status check, so auto-merge would merge before CI runs. Require one, then re-run this job."
+            exit 1
+          fi
+
+          echo "merge=true" >> "$GITHUB_OUTPUT"
+          if [ "${ECOSYSTEM}" = "github_actions" ]; then
+            echo "as=github-token" >> "$GITHUB_OUTPUT"
+          else
+            echo "as=app" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint the valhalla-ci App token
+        id: app
+        if: steps.decide.outputs.merge == 'true' && steps.decide.outputs.as == 'app'
+        uses: peavers/.github/actions/gh-app-token@v1
+
+      - name: Turn on auto-merge
+        if: steps.decide.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          METHOD: ${{ inputs.merge-method }}
+        run: |
+          set -euo pipefail
+          gh pr merge "$PR" -R "$REPO" --auto "--${METHOD}"
+          echo "auto-merge on for #${PR}: it merges when the required checks pass"
