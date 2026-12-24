@@ -26,9 +26,9 @@ on:
   workflow_call:
     inputs:
       app:
-        description: owner/name of the app's repository.
+        description: owner/name of the app's repository. Leave it out when the CDK app takes nothing from it.
         type: string
-        required: true
+        default: ""
       build:
         description: What to run in the app's folder first, such as its npm ci and build.
         type: string
@@ -68,7 +68,7 @@ jobs:
           APP: ${{ inputs.app }}
           CDK: ${{ github.repository }}
         run: |
-          [[ "$APP" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::app must be owner/name, not $APP"; exit 1; }
+          [[ -z "$APP" || "$APP" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::app must be owner/name, not $APP"; exit 1; }
           {
             echo "owner=${APP%%/*}"
             echo "app=${APP##*/}"
@@ -81,11 +81,13 @@ jobs:
           persist-credentials: false
 
       - uses: peavers/.github/actions/gh-app-token@v1
+        if: inputs.app != ''
         id: token
         with:
           owner: ${{ steps.names.outputs.owner }}
 
       - uses: actions/checkout@v7
+        if: inputs.app != ''
         with:
           repository: ${{ inputs.app }}
           token: ${{ steps.token.outputs.token }}
