@@ -16,7 +16,7 @@
 #         profile-settings: BUDGET_PROFILE_APP ${{ vars.BUNDLE_ID_PREFIX }}.budget
 #
 # Signing needs no GitHub secrets. The identity lives once in AWS Secrets
-# Manager (peavers-code/apple-signing); a repo may read it once that stack
+# Manager (peavers-code/apple-signing-cdk); a repo may read it once that stack
 # trusts it and the repo variable APPLE_SIGNING_ROLE_ARN is set. Until then the
 # deploy skips with a notice instead of failing, so main stays green while an
 # app is being set up.
@@ -154,7 +154,7 @@ jobs:
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
           if [[ -z "$ROLE" ]]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping TestFlight: APPLE_SIGNING_ROLE_ARN isn't set on this repository. See peavers-code/apple-signing."
+            echo "::notice::Skipping TestFlight: APPLE_SIGNING_ROLE_ARN isn't set on this repository. See peavers-code/apple-signing-cdk."
             exit 0
           fi
           # A bundle ID built from an unset variable (".budget") or no team means the repo's

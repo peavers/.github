@@ -13,7 +13,7 @@
 #
 # The tag is immutable: the semver of a v* tag, else the commit's 7-char SHA
 # (compute-version), unless `tag` overrides it. The repository must already
-# exist; peavers-code/ecr creates them. To deploy the result, pass `version` to
+# exist; peavers-code/ecr-cdk creates them. To deploy the result, pass `version` to
 # deploy.yml.
 name: Image
 

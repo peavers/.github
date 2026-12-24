@@ -46,7 +46,7 @@ inputs:
     default: "true"
   ecr:
     description: >-
-      Push to ECR (peavers-code/ecr). With `registry` unset this is the only
+      Push to ECR (peavers-code/ecr-cdk). With `registry` unset this is the only
       destination; with both, the same build is tagged for each and pushed once,
       so they hold the same bytes by construction rather than by a later copy.
       Needs `id-token: write`, which callers already have for the Vault

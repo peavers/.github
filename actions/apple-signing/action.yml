@@ -7,7 +7,7 @@ description: >-
   ID and write ExportOptions.plist. No GitHub secrets are involved. Pair it
   with apple-signing-cleanup (if: always()) at the end of the job.
 
-# The identity lives in peavers-code/apple-signing. A repository can read it once
+# The identity lives in peavers-code/apple-signing-cdk. A repository can read it once
 # that stack trusts it and its APPLE_SIGNING_ROLE_ARN variable is set; the job
 # calling this needs `id-token: write`.
 #
