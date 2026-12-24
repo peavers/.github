@@ -19,24 +19,24 @@
 #
 # The app is checked out beside it, from its default branch, so the CDK app finds it at ../<app>, the
 # same as on a computer. The app's own workflow sends `app-changed` (dispatch.yml) after a merge.
-# Everything but a pull request deploys, and AWS decides which repository and branch may.
+# Everything but a pull request deploys, if there is a role, and AWS decides which repository and branch may.
 name: CDK app
 
 on:
   workflow_call:
     inputs:
       app:
-        description: owner/name of the app's repository.
+        description: owner/name of the app's repository. Leave it out when the CDK app takes nothing from it.
         type: string
-        required: true
+        default: ""
       build:
         description: What to run in the app's folder first, such as its npm ci and build.
         type: string
         default: ""
       role:
-        description: The AWS role to deploy as.
+        description: The AWS role to deploy as. Without one this only checks, for an app that is deployed by hand.
         type: string
-        required: true
+        default: ""
       region:
         type: string
         default: us-east-2
@@ -51,7 +51,7 @@ on:
 
 jobs:
   cdk:
-    name: ${{ github.event_name == 'pull_request' && 'Check' || 'Check & deploy' }}
+    name: ${{ (github.event_name == 'pull_request' || inputs.role == '') && 'Check' || 'Check & deploy' }}
     runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # A new domain waits up to 55 minutes for its DNS record.
     timeout-minutes: 90
@@ -68,7 +68,7 @@ jobs:
           APP: ${{ inputs.app }}
           CDK: ${{ github.repository }}
         run: |
-          [[ "$APP" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::app must be owner/name, not $APP"; exit 1; }
+          [[ -z "$APP" || "$APP" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::app must be owner/name, not $APP"; exit 1; }
           {
             echo "owner=${APP%%/*}"
             echo "app=${APP##*/}"
@@ -81,11 +81,13 @@ jobs:
           persist-credentials: false
 
       - uses: peavers/.github/actions/gh-app-token@v1
+        if: inputs.app != ''
         id: token
         with:
           owner: ${{ steps.names.outputs.owner }}
 
       - uses: actions/checkout@v7
+        if: inputs.app != ''
         with:
           repository: ${{ inputs.app }}
           token: ${{ steps.token.outputs.token }}
@@ -118,7 +120,7 @@ jobs:
           npm run synth
 
       - name: Sign in to AWS
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.role != ''
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ inputs.role }}
@@ -126,7 +128,7 @@ jobs:
           role-duration-seconds: 3600
 
       - name: Deploy
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.role != ''
         working-directory: ${{ steps.names.outputs.cdk }}
         env:
           DEPLOY: ${{ inputs.deploy }}
