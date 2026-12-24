@@ -14,6 +14,7 @@ passed in a canary repo, and a breaking change becomes `@v2`.
 | `image.yml` | Build a Dockerfile or Jib image and push it to ECR, tagged with the semver or 7-char SHA (or `tag`) |
 | `deploy.yml` | Record new image tags in the deploy repo's manifests and commit; Argo CD applies the commit |
 | `dispatch.yml` | Send a `repository_dispatch` to another repo as the valhalla-ci App, e.g. parses-infra's `image-published` |
+| `cdk-app.yml` | Test and deploy an app on AWS from its `<app>-cdk` repository, with the app checked out beside it |
 | `wrangler.yml` | Build and publish a Cloudflare Worker: npm scripts, `wrangler deploy [--env]`, Worker secrets from Vault or a bulk JSON secret, optional smoke test |
 | `ios-ci.yml` | Swift apps: `scripts/dev/check.sh` on Linux (pull requests), `scripts/ci.sh` on macOS when asked |
 | `ios-testflight.yml` | Archive an iOS, tvOS or Mac app, sign with the shared Apple identity over OIDC, upload to TestFlight; skips cleanly until `APPLE_SIGNING_ROLE_ARN` is set |

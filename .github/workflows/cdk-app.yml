@@ -1,0 +1,133 @@
+# Test and deploy an app whose AWS setup is in a repository of its own, <app>-cdk.
+# Called from the <app>-cdk repository, whose top folder is the CDK app:
+#
+#   on:
+#     push: { branches: [main] }
+#     pull_request:
+#     repository_dispatch: { types: [app-changed] }
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#     id-token: write
+#   jobs:
+#     app:
+#       uses: peavers/.github/.github/workflows/cdk-app.yml@main
+#       with:
+#         app: peavers-code/quill
+#         build: npm ci
+#         role: arn:aws:iam::123456789012:role/quill-github-deploy
+#
+# The app is checked out beside it, from its default branch, so the CDK app finds it at ../<app>, the
+# same as on a computer. The app's own workflow sends `app-changed` (dispatch.yml) after a merge.
+# Everything but a pull request deploys, and AWS decides which repository and branch may.
+name: CDK app
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: owner/name of the app's repository.
+        type: string
+        required: true
+      build:
+        description: What to run in the app's folder first, such as its npm ci and build.
+        type: string
+        default: ""
+      role:
+        description: The AWS role to deploy as.
+        type: string
+        required: true
+      region:
+        type: string
+        default: us-east-2
+      deploy:
+        description: How to deploy, run in the CDK app's folder.
+        type: string
+        default: npm run deploy
+      runner:
+        description: Runner label. Default is the repo's RUNNER_LABEL, else GitHub's own.
+        type: string
+        default: ""
+
+jobs:
+  cdk:
+    name: ${{ github.event_name == 'pull_request' && 'Check' || 'Check & deploy' }}
+    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    # A new domain waits up to 55 minutes for its DNS record.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write # Vault and AWS
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Names
+        id: names
+        env:
+          APP: ${{ inputs.app }}
+          CDK: ${{ github.repository }}
+        run: |
+          [[ "$APP" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::app must be owner/name, not $APP"; exit 1; }
+          {
+            echo "owner=${APP%%/*}"
+            echo "app=${APP##*/}"
+            echo "cdk=${CDK##*/}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          path: ${{ steps.names.outputs.cdk }}
+          persist-credentials: false
+
+      - uses: peavers/.github/actions/gh-app-token@v1
+        id: token
+        with:
+          owner: ${{ steps.names.outputs.owner }}
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.app }}
+          token: ${{ steps.token.outputs.token }}
+          path: ${{ steps.names.outputs.app }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # For @peavers/cdk, and whatever private packages the app has.
+      - uses: peavers/.github/actions/nexus-auth@v1
+        with:
+          npm: true
+          npm-scope: "@peavers"
+
+      - name: Build the app
+        if: inputs.build != ''
+        working-directory: ${{ steps.names.outputs.app }}
+        env:
+          BUILD: ${{ inputs.build }}
+        run: bash -euo pipefail -c "$BUILD"
+
+      - name: Check the AWS setup
+        working-directory: ${{ steps.names.outputs.cdk }}
+        run: |
+          npm ci
+          npm run build
+          npm test
+          npm run synth
+
+      - name: Sign in to AWS
+        if: github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ inputs.role }}
+          aws-region: ${{ inputs.region }}
+          role-duration-seconds: 3600
+
+      - name: Deploy
+        if: github.event_name != 'pull_request'
+        working-directory: ${{ steps.names.outputs.cdk }}
+        env:
+          DEPLOY: ${{ inputs.deploy }}
+        run: bash -euo pipefail -c "$DEPLOY"

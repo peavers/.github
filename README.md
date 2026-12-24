@@ -21,6 +21,7 @@ actions/                 composite actions  ->  uses: peavers/.github/actions/<n
     wrangler                  build and publish a Cloudflare Worker, token from Vault
     sonarqube                 Gradle + optional Node coverage -> SonarQube scan
     mkdocs-pages              build MkDocs -> deploy to GitHub Pages
+    cdk-app                   test and deploy an app from its <app>-cdk repository
     cdk-deploy                deploy an AWS CDK app (+ optional Cloudflare DNS)
     static-site-deploy        build a static site -> S3 + CloudFront
 workflow-templates/      org "New workflow" gallery (peavers org repos)
