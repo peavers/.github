@@ -45,14 +45,14 @@ on:
         type: string
         default: npm run deploy
       runner:
-        description: Runner label. Default is the repo's RUNNER_LABEL, else GitHub's own.
+        description: Runner label. Default is the repo's RUNNER_LABEL, else Blacksmith.
         type: string
         default: ""
 
 jobs:
   cdk:
     name: ${{ (github.event_name == 'pull_request' || inputs.role == '') && 'Check' || 'Check & deploy' }}
-    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.RUNNER_LABEL || 'blacksmith-4vcpu-ubuntu-2404' }}
     # A new domain waits up to 55 minutes for its DNS record.
     timeout-minutes: 90
     permissions:

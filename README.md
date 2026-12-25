@@ -137,7 +137,7 @@ for the Vault and AWS OIDC exchanges.
   containers) and an optional Node build, then a Sonar scan + quality gate.
   Inputs: `gradle-directory`, `node-enabled`, `node-directory`, `java-version`,
   `runner`.
-- `mkdocs-pages.yml` — `mkdocs build` -> GitHub Pages (runs on `ubuntu-latest`;
+- `mkdocs-pages.yml` — `mkdocs build` -> GitHub Pages (runs on Blacksmith;
   no Vault). Caller keeps `pages: write` / `id-token: write` and
   `concurrency: { group: pages }`.
 

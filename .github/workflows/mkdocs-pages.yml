@@ -1,7 +1,7 @@
 name: MkDocs Pages (reusable)
 
-# Build an MkDocs site and deploy it to GitHub Pages. No Vault/registry access
-# needed, so this runs on GitHub-hosted runners. The caller must grant Pages
+# Build an MkDocs site and deploy it to GitHub Pages. Runs on Blacksmith, with no
+# Vault/registry access. The caller must grant Pages
 # permissions and set the pages concurrency group.
 #
 # Example caller:
@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -59,7 +59,7 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
